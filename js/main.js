@@ -69,14 +69,12 @@
     const idx = THICKNESS_TIERS.findIndex((t) => cm <= t.maxCm);
     return idx === -1 ? THICKNESS_TIERS.length - 1 : idx;
   };
-  const laminateCat = CALC_CATEGORIES.find((c) => c.id === "laminate");
   const pricedOptions = (list) => list.map((x, i) => `<option value="${i}">${escapeHtml(x.name)}${x.price ? ` — ${x.startingAt ? "เริ่ม " : ""}${fmt(x.price)} บ.` : ""}</option>`).join("");
 
   const modeOptions = PRINT_MODES.map((m, i) => `<option value="${i}">${escapeHtml(m.name)}</option>`).join("");
   const bindOptions = BIND_OPTIONS.map((b, i) => `<option value="${i}">${escapeHtml(b.name)}</option>`).join("");
   const coverOptions = COVER_OPTIONS.map((c, i) => `<option value="${i}">${escapeHtml(c.name)} — ${fmt(c.price)} บ./หน้า</option>`).join("");
   const thickOptions = THICKNESS_TIERS.map((t, i) => `<option value="${i}">${escapeHtml(t.label)} ซม.</option>`).join("");
-  const lamOptions = laminateCat.items.map((it, i) => `<option value="${i}"${it.name.includes("A4") ? " selected" : ""}>${escapeHtml(it.name)} — ${fmt(it.price)} บ./แผ่น</option>`).join("");
   const PAGE_KINDS = [["bw", "ขาวดำ"], ["light", "สีไม่มาก"], ["full", "สีเต็มแผ่น"]];
 
   /* =========================================================
@@ -261,14 +259,6 @@
           </div>
         </div>
         <div class="addon">
-          <label class="chk"><input type="checkbox" class="j-lam-on"> <span>✨ เคลือบ</span></label>
-          <div class="addon__body j-lam" hidden>
-            <select class="j-lam-size" aria-label="ขนาดเคลือบ">${lamOptions}</select>
-            <label class="inline">จำนวน <input class="j-lam-qty" type="number" min="0" step="1" inputmode="numeric"> แผ่น</label>
-            <small class="j-lam-hint"></small>
-          </div>
-        </div>
-        <div class="addon">
           <label class="chk"><input type="checkbox" class="j-cov-on"> <span>📘 ปกหน้า-ปกหลัง</span></label>
           <div class="addon__body j-cov" hidden>
             <select class="j-cov-type" aria-label="กระดาษปก">${coverOptions}</select>
@@ -278,16 +268,14 @@
         </div>
       </div>
       <footer class="job__foot">รวมไฟล์นี้ <strong class="j-sub">0 บาท</strong></footer>`;
-    el._auto = { thick: true, lam: true };
+    el._auto = { thick: true };
 
     el.addEventListener("input", (e) => {
       if (e.target.matches(".j-thick")) el._auto.thick = false;
-      if (e.target.matches(".j-lam-qty")) el._auto.lam = false;
       recalc();
     });
     el.addEventListener("change", (e) => {
       if (e.target.matches(".j-bind-on")) $(".j-bind", el).hidden = !e.target.checked;
-      if (e.target.matches(".j-lam-on")) $(".j-lam", el).hidden = !e.target.checked;
       if (e.target.matches(".j-cov-on")) $(".j-cov", el).hidden = !e.target.checked;
       if (e.target.matches(".j-thick")) el._auto.thick = false;
       recalc();
@@ -386,16 +374,6 @@
         $(".j-bind-hint", el).textContent = `เริ่มที่เล่มละ ${fmt(bindPrice)} × ${sets} = ${fmt(bindPrice * sets)} บาท (เพิ่มตามความหนา)`;
       }
       sub += bindPrice * sets;
-    }
-
-    // เคลือบ
-    if ($(".j-lam-on", el).checked) {
-      const lamItem = laminateCat.items[$(".j-lam-size", el).value];
-      const qtyInput = $(".j-lam-qty", el);
-      if (el._auto.lam) qtyInput.value = sheets * sets;
-      const lamQty = toInt(qtyInput.value);
-      sub += lamItem.price * lamQty;
-      $(".j-lam-hint", el).textContent = `${lamQty} แผ่น × ${fmt(lamItem.price)} = ${fmt(lamItem.price * lamQty)} บาท${el._auto.lam ? " (คิดทุกแผ่น แก้จำนวนได้)" : ""}`;
     }
 
     // ปกหน้า-ปกหลัง: พิมพ์ปกบนกระดาษพิเศษ · ไม่มีปกหลัง = พิมพ์ปกหน้า 1 หน้า + ปกหลังเปล่า แผ่นละ 5 บาท
@@ -593,7 +571,10 @@
   const catOptions = CALC_CATEGORIES.map((c, i) => `<option value="${i}">${escapeHtml(c.name)}</option>`).join("");
   const itemOptions = (cat) => cat.items.map((it, i) => `<option value="${i}">${escapeHtml(it.name)}</option>`).join("");
 
+  // flat: ราคาเริ่มต้นทั้งงาน ไม่คูณตามจำนวน (เช่น สแกน ราคาจริงคิดตามหน้างานที่ร้าน)
+  const itemCost = (item, qty) => (item.flat ? (qty > 0 ? item.price : 0) : unitPrice(item, qty).price * qty);
   const tierHint = (item, qty, cat) => {
+    if (item.flat) return `ทั้งงานเริ่มต้น ${fmt(item.price)} บาท${cat.note ? ` · ${cat.note}` : ""}`;
     const { price, tier } = unitPrice(item, qty);
     const parts = [`${item.unit}ละ ${item.startingAt ? "เริ่ม " : ""}${fmt(price)} บาท`];
     if (tier && tier.min > 1) parts.push(`(ราคา ${tier.min} ${item.unit}ขึ้นไป)`);
@@ -638,8 +619,7 @@
     const cat = CALC_CATEGORIES[$(".c-cat", row).value];
     const item = cat.items[$(".c-item", row).value];
     const qty = toInt($(".c-qty", row).value);
-    const { price } = unitPrice(item, qty);
-    const sub = price * qty;
+    const sub = itemCost(item, qty);
     $(".c-unit", row).textContent = item.unit;
     $(".c-sub", row).textContent = `${item.startingAt ? "เริ่ม " : ""}${fmt(sub)} บาท`;
     $(".c-hint", row).textContent = qty > 0 ? tierHint(item, qty, cat) : "";
@@ -691,9 +671,8 @@
     const cat = CALC_CATEGORIES[$(".s-cat", svcBody).value];
     const item = cat.items[$(".s-item", svcBody).value];
     const qty = toInt($(".s-qty", svcBody).value);
-    const { price } = unitPrice(item, qty);
     $(".s-unit", svcBody).textContent = item.unit;
-    svcSum.textContent = `${item.startingAt ? "เริ่มต้น " : ""}${fmt(price * qty)} บาท`;
+    svcSum.textContent = `${item.startingAt ? "เริ่มต้น " : ""}${fmt(itemCost(item, qty))} บาท`;
     svcNote.textContent = qty > 0 ? tierHint(item, qty, cat) : "";
   };
 
