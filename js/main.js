@@ -113,7 +113,7 @@
   };
 
   // ---- ตรวจสีของหน้า: วาดย่อแล้วนับสัดส่วนพิกเซลที่เป็นสี (ทำในเครื่องลูกค้าทั้งหมด) ----
-  const THUMB_WIDTH = 120;
+  const THUMB_WIDTH = COLOR_DETECT.width;
   const classifyCanvas = (ctx, w, h) => {
     const { data } = ctx.getImageData(0, 0, w, h);
     let colored = 0;
@@ -298,33 +298,62 @@
     recalc();
   };
 
-  const computeJob = (el) => {
-    const mode = PRINT_MODES[$(".j-mode", el).value];
-    const sets = toInt($(".j-sets", el).value, 1);
-    const pages = { bw: toInt($(".j-bw", el).value), light: toInt($(".j-light", el).value), full: toInt($(".j-full", el).value) };
+  // ขาวดำหน้า/หลังจำนวนมาก: นับหน้าขาวดำ (หน้า × ชุด) รวมทุกไฟล์ที่เลือกหน้า/หลัง กระดาษแบบเดียวกัน
+  const jobInputs = (el) => {
+    const modeIdx = $(".j-mode", el).value;
+    return {
+      modeIdx,
+      mode: PRINT_MODES[modeIdx],
+      sets: toInt($(".j-sets", el).value, 1),
+      pages: { bw: toInt($(".j-bw", el).value), light: toInt($(".j-light", el).value), full: toInt($(".j-full", el).value) },
+    };
+  };
+  const bulkPools = (jobEls) => {
+    const pools = {};
+    jobEls.forEach((el) => {
+      const { modeIdx, mode, sets, pages } = jobInputs(el);
+      if (!mode.bulk || !pages.bw || !$(".j-duplex", el).checked) return;
+      const p = pools[modeIdx] || (pools[modeIdx] = { pages: 0, files: 0 });
+      p.pages += pages.bw * sets;
+      p.files += 1;
+    });
+    return pools;
+  };
+
+  const computeJob = (el, pools = {}) => {
+    const { modeIdx, mode, sets, pages } = jobInputs(el);
     const totalPages = pages.bw + pages.light + pages.full;
-    const rate = (k) => (mode.all !== undefined ? mode.all : mode[k]);
     const setsText = sets > 1 ? ` × ${sets} ชุด` : "";
 
     const duplexWrap = $(".j-duplex-wrap", el);
     duplexWrap.hidden = !mode.duplex;
     const duplex = !!mode.duplex && $(".j-duplex", el).checked;
+    const pool = pools[modeIdx] || { pages: 0, files: 0 };
+    const bulkOn = !!mode.bulk && pool.pages >= mode.bulk.minPages;
+    const rate = (k) => (mode.all !== undefined ? mode.all : mode[k]);
 
     let sub = 0;
     let starting = false;
     let tierNote = "";
+    if (mode.bulk && pages.bw) {
+      const perPage = fmt(mode.bulk.duplex / 2);
+      if (!duplex) {
+        tierNote = `ถ้าปริ้นท์หน้า/หลัง ครบ ${mode.bulk.minPages} หน้า (รวมทุกไฟล์ได้) เหลือหน้าละ ${perPage} บาท`;
+      } else {
+        const allFiles = pool.files > 1 ? "รวมทุกไฟล์ " : " ";
+        tierNote = bulkOn
+          ? `หน้า/หลัง${allFiles}${pool.pages} หน้า (${mode.bulk.minPages} หน้าขึ้นไป) แผ่นละ ${fmt(mode.bulk.duplex)} บาท (หน้าละ ${perPage})`
+          : `หน้า/หลังครบ ${mode.bulk.minPages} หน้า (รวมทุกไฟล์ได้ ตอนนี้ ${pool.pages} หน้า) เหลือแผ่นละ ${fmt(mode.bulk.duplex)} บาท (หน้าละ ${perPage})`;
+      }
+    }
     PAGE_KINDS.forEach(([k]) => {
       const out = $(`.j-${k}-calc`, el);
       if (k === "bw" && duplex) {
         const bwSheets = Math.ceil(pages.bw / 2);
-        const totalSheets = bwSheets * sets;
-        const { price, tier } = unitPrice(mode.duplex, totalSheets);
-        const cost = price * totalSheets;
+        const price = bulkOn ? mode.bulk.duplex : mode.duplex;
+        const cost = price * bwSheets * sets;
         sub += cost;
         out.textContent = pages.bw ? `→ ${bwSheets} แผ่น × ${fmt(price)}${setsText} = ${fmt(cost)} บ.` : "";
-        if (tier.min > 1) tierNote = `หน้า/หลัง ${tier.min} แผ่นขึ้นไป แผ่นละ ${fmt(price)} บาท`;
-        const nt = nextTier(mode.duplex, totalSheets);
-        if (nt && pages.bw) tierNote = `หน้า/หลังครบ ${nt.min} แผ่น เหลือแผ่นละ ${fmt(nt.price)} บาท`;
         return;
       }
       const cost = rate(k) * pages[k] * sets;
@@ -621,7 +650,11 @@
     let total = 0;
     let anyStarting = false;
     [
-      ...$$(".job", jobsEl).map(computeJob),
+      ...(() => {
+        const jobEls = $$(".job", jobsEl);
+        const pools = bulkPools(jobEls);
+        return jobEls.map((el) => computeJob(el, pools));
+      })(),
       ...$$(".crow", rowsEl).map(computeRow),
       ...$$(".pf-card", rowsEl).map(computePfCard),
     ].forEach(({ sub, starting }) => {
