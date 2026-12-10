@@ -1,4 +1,4 @@
-/* global SHOP, PRICE_BOARD, CALC_CATEGORIES, UNAVAILABLE_SERVICES, BIND_OPTIONS, COVER_OPTIONS, BACK_COVER_PRICE, THICKNESS_TIERS, SHEETS_PER_CM, WORK_CATEGORIES, SERVICE_CALC, PORTFOLIO, PRINT_MODES, COLOR_DETECT */
+/* global SHOP, PRICE_BOARD, CALC_CATEGORIES, UNAVAILABLE_SERVICES, BIND_OPTIONS, COVER_OPTIONS, COVER_COLORS,BACK_COVER_PRICE, THICKNESS_TIERS, SHEETS_PER_CM, WORK_CATEGORIES, SERVICE_CALC, PORTFOLIO, PRINT_MODES, COLOR_DETECT */
 (() => {
   "use strict";
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -74,7 +74,8 @@
   const modeOptions = PRINT_MODES.map((m, i) => `<option value="${i}">${escapeHtml(m.name)}</option>`).join("");
   const bindOptions = BIND_OPTIONS.map((b, i) => `<option value="${i}">${escapeHtml(b.name)}</option>`).join("");
   const coverOptions = COVER_OPTIONS.map((c, i) => `<option value="${i}">${escapeHtml(c.name)} — ${fmt(c.price)} บ./หน้า</option>`).join("");
-  const thickOptions = THICKNESS_TIERS.map((t, i) => `<option value="${i}">${escapeHtml(t.label)} ซม.</option>`).join("");
+  const coverColorOptions = COVER_COLORS.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  const thickOptions =THICKNESS_TIERS.map((t, i) => `<option value="${i}">${escapeHtml(t.label)} ซม.</option>`).join("");
   const PAGE_KINDS = [["bw", "ขาวดำ"], ["light", "สีไม่มาก"], ["full", "สีเต็มแผ่น"]];
 
   /* =========================================================
@@ -262,6 +263,7 @@
           <label class="chk"><input type="checkbox" class="j-cov-on"> <span>📘 ปกหน้า-ปกหลัง</span></label>
           <div class="addon__body j-cov" hidden>
             <select class="j-cov-type" aria-label="กระดาษปก">${coverOptions}</select>
+            <select class="j-cov-color" aria-label="สีกระดาษปก">${coverColorOptions}</select>
             <label class="chk chk--sm"><input type="checkbox" class="j-cov-noback"> <span>ไม่มีปกหลัง — เพิ่มปกหลัง แผ่นละ ${fmt(BACK_COVER_PRICE)} บาท</span></label>
             <small class="j-cov-hint"></small>
           </div>
@@ -300,9 +302,11 @@
     const pools = {};
     jobEls.forEach((el) => {
       const { modeIdx, mode, sets, pages } = jobInputs(el);
-      if (!mode.bulk || !pages.bw || !$(".j-duplex", el).checked) return;
+      // ติ๊กหน้า/หลัง = พิมพ์ขาวดำทั้งไฟล์ หน้าสีก็นับเป็นหน้าขาวดำ
+      const bwPages = pages.bw + pages.light + pages.full;
+      if (!mode.bulk || !bwPages || !$(".j-duplex", el).checked) return;
       const p = pools[modeIdx] || (pools[modeIdx] = { pages: 0, files: 0 });
-      p.pages += pages.bw * sets;
+      p.pages += bwPages * sets;
       p.files += 1;
     });
     return pools;
@@ -323,7 +327,10 @@
     let sub = 0;
     let starting = false;
     let tierNote = "";
-    if (mode.bulk && pages.bw) {
+    // ติ๊กขาวดำหน้า/หลัง: ไฟล์มีหน้าสีก็พิมพ์เป็นขาวดำทั้งหมด คิดราคาขาวดำ
+    const bwPages = duplex ? totalPages : pages.bw;
+    const colorAsBw = duplex && pages.light + pages.full > 0;
+    if (mode.bulk && bwPages) {
       const perPage = fmt(mode.bulk.duplex / 2);
       if (!duplex) {
         tierNote = `ถ้าปริ้นท์หน้า/หลัง ครบ ${mode.bulk.minPages} หน้า (รวมทุกไฟล์ได้) เหลือหน้าละ ${perPage} บาท`;
@@ -337,11 +344,17 @@
     PAGE_KINDS.forEach(([k]) => {
       const out = $(`.j-${k}-calc`, el);
       if (k === "bw" && duplex) {
-        const bwSheets = Math.ceil(pages.bw / 2);
+        const bwSheets = Math.ceil(bwPages / 2);
         const price = bulkOn ? mode.bulk.duplex : mode.duplex;
         const cost = price * bwSheets * sets;
         sub += cost;
-        out.textContent = pages.bw ? `→ ${bwSheets} แผ่น × ${fmt(price)}${setsText} = ${fmt(cost)} บ.` : "";
+        out.textContent = bwPages
+          ? `→ ${colorAsBw ? `รวม ${bwPages} หน้า ` : ""}${bwSheets} แผ่น × ${fmt(price)}${setsText} = ${fmt(cost)} บ.`
+          : "";
+        return;
+      }
+      if (duplex) { // หน้าสีพิมพ์เป็นขาวดำ รวมราคาไว้ในแถวขาวดำแล้ว
+        out.textContent = pages[k] ? "→ พิมพ์เป็นขาวดำ" : "";
         return;
       }
       const cost = rate(k) * pages[k] * sets;
@@ -355,6 +368,7 @@
     $(".j-calc", el).textContent = [
       `รวม ${totalPages} หน้า${duplex ? ` (${sheets} แผ่น)` : ""}${setsText}`,
       mode.all !== undefined ? "กระดาษนี้ราคาเดียวกันทุกแบบ" : "",
+      colorAsBw ? "หน้าสีพิมพ์เป็นขาวดำ คิดราคาขาวดำทั้งไฟล์ (อยากได้สีให้เอาติ๊กหน้า/หลังออก)" : "",
       tierNote,
     ].filter(Boolean).join(" · ");
 
@@ -379,6 +393,7 @@
     // ปกหน้า-ปกหลัง: พิมพ์ปกบนกระดาษพิเศษ · ไม่มีปกหลัง = พิมพ์ปกหน้า 1 หน้า + ปกหลังเปล่า แผ่นละ 5 บาท
     if ($(".j-cov-on", el).checked) {
       const cov = COVER_OPTIONS[$(".j-cov-type", el).value];
+      $(".j-cov-color", el).hidden = !cov.colors;
       const noBack = $(".j-cov-noback", el).checked;
       const covPages = noBack ? 1 : 2;
       const perSet = cov.price * covPages + (noBack ? BACK_COVER_PRICE : 0);
